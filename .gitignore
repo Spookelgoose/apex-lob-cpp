@@ -1,0 +1,17 @@
+# Compiled artifacts
+build/
+*.exe
+*.dll
+*.so
+*.dylib
+*.o
+*.obj
+
+# Python & caches
+__pycache__/
+*.py[cod]
+.pytest_cache/
+*.egg-info/
+.venv/
+.env
+logs/

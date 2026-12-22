@@ -1,0 +1,254 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>ApexLOB — C++20 Limit Order Book &amp; Market-Making Lab</title>
+  <link rel="stylesheet" href="/static/styles.css?v=0.1.0" />
+</head>
+<body>
+  <a class="skip-link" href="#main-content">Skip to content</a>
+
+  <header class="topbar" role="banner">
+    <div class="topbar-inner">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">AX</div>
+        <div>
+          <h1 class="brand-title">ApexLOB</h1>
+          <p class="brand-sub">C++20 Slab-Allocated Matching Engine &amp; Quant Microstructure Lab</p>
+        </div>
+      </div>
+      <div class="topbar-controls">
+        <span class="pill pill-good">C++20 -O3 Active (~10.0M ops/s)</span>
+        <button id="btn-theme" class="btn btn-ghost" type="button">Light Mode</button>
+      </div>
+    </div>
+
+    <nav class="tabbar" role="tablist" aria-label="Simulator modules">
+      <button class="tab active" role="tab" aria-selected="true" aria-controls="panel-mm" id="tab-mm" data-tab="mm" type="button">
+        Market-Making Lab (Avellaneda-Stoikov)
+      </button>
+      <button class="tab" role="tab" aria-selected="false" aria-controls="panel-book" id="tab-book" data-tab="book" type="button">
+        Live C++20 Order Book Playground
+      </button>
+      <button class="tab" role="tab" aria-selected="false" aria-controls="panel-bench" id="tab-bench" data-tab="bench" type="button">
+        Execution Impact (TWAP) &amp; Benchmarks
+      </button>
+    </nav>
+  </header>
+
+  <main id="main-content" class="container" tabindex="-1">
+    <div id="global-error" class="alert alert-error hidden" role="alert"></div>
+    <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+
+    <!-- TAB 1: MARKET MAKING LAB -->
+    <section id="panel-mm" class="tab-panel active" role="tabpanel" aria-labelledby="tab-mm">
+      <article class="card">
+        <div class="card-header">
+          <div>
+            <h2>Avellaneda-Stoikov (2008) vs. Naive Symmetric Market Maker</h2>
+            <p class="muted small">Both policies quote <code>POST_ONLY</code> orders against identical seeded Poisson + toxic flow directly inside the compiled C++20 engine.</p>
+          </div>
+          <span id="sim-timing" class="pill pill-info">Ready</span>
+        </div>
+
+        <form id="form-mm" class="controls-grid" novalidate>
+          <div class="field">
+            <label for="mm-gamma">Risk Aversion (&gamma;)</label>
+            <input id="mm-gamma" type="number" step="0.01" min="0.005" max="1.0" value="0.08" />
+          </div>
+          <div class="field">
+            <label for="mm-sigma">Volatility (&sigma; ticks)</label>
+            <input id="mm-sigma" type="number" step="0.1" min="0.2" max="10" value="1.6" />
+          </div>
+          <div class="field">
+            <label for="mm-toxic">Toxic Flow Prob</label>
+            <input id="mm-toxic" type="number" step="0.02" min="0" max="0.5" value="0.14" />
+          </div>
+          <div class="field">
+            <label for="mm-steps">Simulation Steps</label>
+            <input id="mm-steps" type="number" step="50" min="50" max="3000" value="600" />
+          </div>
+          <div class="field">
+            <label for="mm-seed">RNG Seed</label>
+            <input id="mm-seed" type="number" step="1" value="42" />
+          </div>
+          <div class="field field-btn">
+            <button id="btn-run-mm" class="btn btn-primary" type="submit">Run C++20 Simulation</button>
+          </div>
+        </form>
+      </article>
+
+      <article class="card">
+        <div class="card-header">
+          <h3>Head-to-Head Performance Metrics</h3>
+          <span class="muted small">Same seeded order flow &bull; Zero lookahead &bull; Real C++20 FIFO matching</span>
+        </div>
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Policy</th>
+                <th class="num">Final PnL ($)</th>
+                <th class="num">Sharpe</th>
+                <th class="num">Max DD ($)</th>
+                <th class="num">Max |Inventory|</th>
+                <th class="num">Inv RMS</th>
+                <th class="num">Fills</th>
+                <th class="num">5-Step Markout (ticks)</th>
+              </tr>
+            </thead>
+            <tbody id="mm-tbody"></tbody>
+          </table>
+        </div>
+      </article>
+
+      <div class="two-col-grid">
+        <article class="card">
+          <div class="card-header">
+            <h3>Mark-to-Market Equity Curve (USD)</h3>
+            <div class="legend">
+              <span class="leg-a">Avellaneda-Stoikov</span>
+              <span class="leg-b">Naive Symmetric</span>
+            </div>
+          </div>
+          <div id="chart-pnl" class="chart-wrap"></div>
+        </article>
+
+        <article class="card">
+          <div class="card-header">
+            <h3>Inventory Trajectory (Shares Held)</h3>
+            <div class="legend">
+              <span class="leg-a">Avellaneda-Stoikov (Skewed)</span>
+              <span class="leg-b">Naive Symmetric</span>
+            </div>
+          </div>
+          <div id="chart-inv" class="chart-wrap"></div>
+        </article>
+      </div>
+    </section>
+
+    <!-- TAB 2: INTERACTIVE ORDER BOOK PLAYGROUND -->
+    <section id="panel-book" class="tab-panel" role="tabpanel" aria-labelledby="tab-book" hidden>
+      <div class="kpi-grid">
+        <article class="card kpi-card"><div class="kpi-label">Best Bid</div><div id="ob-bid" class="kpi-value pos">--</div></article>
+        <article class="card kpi-card"><div class="kpi-label">Best Ask</div><div id="ob-ask" class="kpi-value neg">--</div></article>
+        <article class="card kpi-card"><div class="kpi-label">Spread / Mid</div><div id="ob-spread" class="kpi-value">--</div></article>
+        <article class="card kpi-card"><div class="kpi-label">Order Book Imbalance (OBI)</div><div id="ob-obi" class="kpi-value">--</div></article>
+      </div>
+
+      <div class="two-col-grid">
+        <article class="card">
+          <div class="card-header">
+            <h3>Submit Order to Live C++20 Engine</h3>
+            <button id="btn-reset-book" class="btn btn-sm btn-ghost" type="button">Reset L2 Book</button>
+          </div>
+          <div id="order-error" class="alert alert-error hidden" role="alert"></div>
+          <form id="form-order" class="form-grid" novalidate>
+            <div class="field">
+              <label for="o-side">Side</label>
+              <select id="o-side">
+                <option value="BUY">BUY</option>
+                <option value="SELL">SELL</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="o-type">Order Type</label>
+              <select id="o-type">
+                <option value="LIMIT">LIMIT (GTC)</option>
+                <option value="MARKET">MARKET</option>
+                <option value="IOC">IOC (Immediate-Or-Cancel)</option>
+                <option value="FOK">FOK (Atomic Fill-Or-Kill)</option>
+                <option value="POST_ONLY">POST_ONLY (Maker-Only)</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="o-price">Limit Price ($)</label>
+              <input id="o-price" type="number" step="0.01" min="0.01" value="100.02" />
+            </div>
+            <div class="field">
+              <label for="o-qty">Quantity (Shares)</label>
+              <input id="o-qty" type="number" min="1" max="100000" value="30" />
+            </div>
+            <div class="field field-full">
+              <button id="btn-submit-order" class="btn btn-primary" type="submit">Submit Order</button>
+            </div>
+          </form>
+          <div id="last-order-result" class="result-box hidden" role="status" aria-live="polite"></div>
+
+          <hr class="sep" />
+          <form id="form-cancel" class="inline-form" novalidate>
+            <div class="field">
+              <label for="c-oid">Cancel Resting Order ID (O(1) unlink)</label>
+              <input id="c-oid" type="number" min="1" placeholder="e.g. 1" />
+            </div>
+            <button id="btn-cancel-order" class="btn btn-ghost" type="submit">Cancel ID</button>
+          </form>
+        </article>
+
+        <article class="card">
+          <div class="card-header">
+            <h3>Live L2 Depth Ladder &amp; Trade Tape</h3>
+            <span id="ob-counts" class="muted small">--</span>
+          </div>
+          <div class="ladder-grid">
+            <div>
+              <h4 class="ladder-title pos">Bids (Descending)</h4>
+              <div id="bids-ladder" class="ladder-list"></div>
+            </div>
+            <div>
+              <h4 class="ladder-title neg">Asks (Ascending)</h4>
+              <div id="asks-ladder" class="ladder-list"></div>
+            </div>
+          </div>
+          <h4 class="tape-heading">Recent Matched Fills (Price-Time FIFO)</h4>
+          <div id="trade-tape" class="tape-list"></div>
+        </article>
+      </div>
+    </section>
+
+    <!-- TAB 3: EXECUTION IMPACT & BENCHMARKS -->
+    <section id="panel-bench" class="tab-panel" role="tabpanel" aria-labelledby="tab-bench" hidden>
+      <div class="two-col-grid">
+        <article class="card">
+          <div class="card-header">
+            <h3>Execution Impact: TWAP vs. Market Sweep</h3>
+            <span class="muted small">Implementation Shortfall on C++20 L2 Book</span>
+          </div>
+          <div id="exec-error" class="alert alert-error hidden" role="alert"></div>
+          <form id="form-exec" class="controls-grid compact-grid" novalidate>
+            <div class="field">
+              <label for="ex-qty">Parent Order Qty</label>
+              <input id="ex-qty" type="number" min="20" max="5000" value="400" />
+            </div>
+            <div class="field">
+              <label for="ex-slices">TWAP Slices</label>
+              <input id="ex-slices" type="number" min="2" max="100" value="20" />
+            </div>
+            <div class="field field-btn">
+              <button id="btn-run-exec" class="btn btn-primary" type="submit">Run Impact Test</button>
+            </div>
+          </form>
+          <div id="exec-result" class="result-box" style="margin-top: 14px;">Loading benchmark...</div>
+        </article>
+
+        <article class="card">
+          <div class="card-header">
+            <h3>Measured Native C++20 -O3 Benchmark</h3>
+            <span class="pill pill-good">Zero Hot-Path Malloc</span>
+          </div>
+          <div class="bench-metrics">
+            <div class="mini-row"><span>Mixed Workload (55% Limit / 30% Cancel / 15% IOC)</span><strong>500,000 ops</strong></div>
+            <div class="mini-row"><span>Sustained Throughput</span><strong class="pos">~9.98M ops/sec</strong></div>
+            <div class="mini-row"><span>Mean / p50 Latency (Windows QPC 100ns tick)</span><strong>~100 ns</strong></div>
+            <div class="mini-row"><span>Tail Latency p99 / p99.9</span><strong>200 ns / 600 ns</strong></div>
+            <div class="mini-row"><span>Data Structures</span><strong>Slab Pool + Intrusive DLL + Hash Index</strong></div>
+          </div>
+        </article>
+      </div>
+    </section>
+  </main>
+
+  <script src="/static/app.js?v=0.1.0" defer></script>
+</body>
+</html>
