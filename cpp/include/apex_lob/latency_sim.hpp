@@ -505,7 +505,6 @@ public:
                     } else if (ev.side == Side::Sell && strat_ask_id == ev.order_id) {
                         strat_ask_pending = false;
                     }
-                    strategy_update(ev.ts_us);
                     break;
                 }
 
@@ -517,7 +516,6 @@ public:
                         strat_ask_id = 0;
                         strat_ask_pending = false;
                     }
-                    strategy_update(ev.ts_us);
                     break;
                 }
 
@@ -529,7 +527,6 @@ public:
                         strat_ask_id = 0;
                         strat_ask_cancel_pending = false;
                     }
-                    strategy_update(ev.ts_us);
                     break;
                 }
 
@@ -549,20 +546,30 @@ public:
                             strat_ask_cancel_pending = false;
                         }
                     }
-                    strategy_update(ev.ts_us);
                     break;
                 }
 
                 case SimEvtType::StratBBO: {
                     if (ev.bid_px > 0) strat_bid_px = ev.bid_px;
                     if (ev.ask_px > 0) strat_ask_px = ev.ask_px;
-                    strategy_update(ev.ts_us);
                     break;
                 }
 
                 case SimEvtType::StratTrade: {
-                    strategy_update(ev.ts_us);
                     break;
+                }
+            }
+
+            // Coalesce same-timestamp strategy-inbound notifications so StratFillAck clears
+            // filled order IDs before strategy_update() runs (eliminates phantom 0us ExchCancels).
+            auto is_strat_evt = [](SimEvtType t) {
+                return t == SimEvtType::StratOrderAccept || t == SimEvtType::StratOrderReject ||
+                       t == SimEvtType::StratCancelAck || t == SimEvtType::StratFillAck ||
+                       t == SimEvtType::StratBBO || t == SimEvtType::StratTrade;
+            };
+            if (is_strat_evt(ev.type)) {
+                if (pq.empty() || pq.top().ts_us > ev.ts_us || !is_strat_evt(pq.top().type)) {
+                    strategy_update(ev.ts_us);
                 }
             }
         }

@@ -65,14 +65,14 @@ Measured across **1,273 live OKX BTC-USDT tick-by-tick events** (`1,186 bbo-tbt 
 
 | One-Way / RTT | Latency Regime | Fills | PO Rejects | Cancel-Too-Late | 5s Markout (bps) | MtM PnL ($) |
 | :--- | :--- | ---: | ---: | ---: | ---: | ---: |
-| `0 μs / 0 μs` | Ideal Zero-Latency | `56` | **`0`** | `47` | `-0.62 bps` | `-$2.49` |
-| `500 μs / 1 ms` | Exchange Cross-Connect | `56` | **`0`** | `48` | `-0.62 bps` | `-$2.52` |
-| `5 ms / 10 ms` | Regional Fiber | `47` | `18` | `37` | `-0.53 bps` | `-$0.72` |
-| `25 ms / 50 ms` | Cloud VM | `44` | `17` | `35` | `-0.54 bps` | `-$0.28` |
-| `100 ms / 200 ms` | Cross-Region Cloud | `30` | `20` | `23` | `-0.62 bps` | `+$0.44` |
-| `250 ms / 500 ms` | Retail API | `22` | `16` | `16` | **`-0.77 bps`** *(1.24× worse)* | `+$0.31` |
+| `0 μs / 0 μs` | Ideal Zero-Latency | `56` | **`0`** | **`0`** | `-0.62 bps` | `-$2.49` |
+| `500 μs / 1 ms` | Exchange Cross-Connect | `56` | **`0`** | `1` | `-0.62 bps` | `-$2.52` |
+| `5 ms / 10 ms` | Regional Fiber | `47` | `18` | `7` | `-0.53 bps` | `-$0.72` |
+| `25 ms / 50 ms` | Cloud VM | `44` | `17` | `7` | `-0.54 bps` | `-$0.28` |
+| `100 ms / 200 ms` | Cross-Region Cloud | `30` | `20` | `4` | `-0.62 bps` | `+$0.44` |
+| `250 ms / 500 ms` | Retail API | `22` | `16` | `6` | **`-0.77 bps`** *(1.24× worse)* | `+$0.31` |
 
-*Microstructure takeaway:* On this 44.8-second live BTC-USDT tape, Avellaneda-Stoikov passive quoting (`gamma = 0.004`, `half_spread = 3 ticks`) exhibits `-0.62 bps` Glosten-Milgrom adverse selection even at `0 μs` (with `0` PostOnly rejects once `StratBBO` precedes `StratFillAck`). Raising RTT to `500 ms` cuts passive fill participation by 61% (`56 → 22`), triggers `16–20` stale PostOnly rejects across `10–500 ms` RTT, and degrades 5-second markout to `-0.77 bps` (`1.24×` worse); short-horizon MtM PnL flips slightly positive (`+$0.31`) at high latency only because fewer fills reduce exposure to the directional drift in this 45s sample.
+*Microstructure takeaway:* On this 44.8-second live BTC-USDT tape, Avellaneda-Stoikov passive quoting (`gamma = 0.004`, `half_spread = 3 ticks`) exhibits `-0.62 bps` Glosten-Milgrom adverse selection even at `0 μs` (with **`0` PostOnly rejects and `0` Cancel-Too-Late races** once same-timestamp strategy notifications coalesce cleanly). Raising RTT to `500 ms` cuts passive fill participation by 61% (`56 → 22`), triggers `16–20` stale PostOnly rejects and `4–7` Cancel-Too-Late races across `10–500 ms` RTT, and degrades 5-second markout to `-0.77 bps` (`1.24×` worse); short-horizon MtM PnL flips slightly positive (`+$0.31`) at high latency only because fewer fills reduce exposure to the directional drift in this 45s sample.
 
 ---
 

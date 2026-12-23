@@ -335,6 +335,7 @@ static void test_latency_queue_and_cancel_race_mechanics() {
         auto r = LatencyReplayEngine(cfg).run(tape);
         assert(r.total_fills >= 2);
         assert(r.post_only_rejects == 0);
+        assert(r.cancels_too_late == 0);
     }
 }
 
