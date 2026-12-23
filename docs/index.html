@@ -231,8 +231,8 @@
       <div class="brand">
         <div class="mark" aria-hidden="true">AX</div>
         <div>
-          <h1>ApexLOB v0.2.0</h1>
-          <p>C++20 Zero-Malloc Limit Order Book &amp; Microstructure Lab</p>
+          <h1>ApexLOB v1.0.0</h1>
+          <p>C++20 Zero-Malloc Limit Order Book &amp; Real-Exchange Latency Lab</p>
         </div>
       </div>
       <div class="nav-actions">
@@ -383,8 +383,36 @@
       <div id="step-note" class="note-box" role="status" aria-live="polite"></div>
     </section>
 
+    <!-- REAL EXCHANGE L2 TICK REPLAY & LATENCY RACE -->
+    <section class="card">
+      <div class="card-head">
+        <div>
+          <h3>Real Exchange L2 Tick Replay &amp; Latency-Race Decay (Live OKX BTC-USDT)</h3>
+          <p class="muted small" style="margin:4px 0 0;">Discrete-event C++20 replay across <strong>1,273 live OKX <code>bbo-tbt</code> quotes &amp; millisecond trades</strong> with separate MD/OE delays, FIFO queue-ahead conservation, and zero-order-hold 5s markout.</p>
+        </div>
+        <span class="pill">RFC 6455 WS Recorder + C++20 Event Heap</span>
+      </div>
+
+      <div class="stepper-bar" id="lat-btns" aria-label="Select network latency tier"></div>
+
+      <div class="two-col">
+        <div>
+          <div class="state-grid">
+            <div class="kv"><span>Latency Tier (RTT)</span><strong id="lat-tier">--</strong></div>
+            <div class="kv"><span>Executed Fills</span><strong id="lat-fills">--</strong></div>
+            <div class="kv"><span>Cancel-Too-Late Races</span><strong id="lat-late">--</strong></div>
+            <div class="kv"><span>5s Adverse Markout</span><strong id="lat-mo">--</strong></div>
+          </div>
+          <div id="lat-note" class="note-box"></div>
+        </div>
+        <div class="svg-box" aria-label="5-Second Adverse Selection Markout vs Round-Trip Latency">
+          <svg id="lat-svg" viewBox="0 0 460 220" role="img" aria-label="Latency Decay Curve Chart"></svg>
+        </div>
+      </div>
+    </section>
+
     <footer>
-      ApexLOB v0.2.0 &bull; Static Interactive Showcase &bull; Zero External Dependencies &bull;
+      ApexLOB v1.0.0 &bull; Static Interactive Showcase &bull; Zero External Dependencies &bull;
       <a href="https://github.com/Spookelgoose/apex-lob-cpp" target="_blank" rel="noopener">github.com/Spookelgoose/apex-lob-cpp</a>
     </footer>
   </main>
@@ -399,6 +427,7 @@
         document.documentElement.setAttribute("data-theme", t);
         $("btn-theme").textContent = t === "dark" ? "Light Mode" : "Dark Mode";
         drawAS();
+        drawLatency();
       }
       $("btn-theme").addEventListener("click", () => {
         const cur = document.documentElement.getAttribute("data-theme") || "dark";
@@ -576,8 +605,72 @@
       $("btn-next").addEventListener("click", () => { if (curStep < steps.length - 1) { curStep++; renderStepper(); } });
       $("btn-reset").addEventListener("click", () => { curStep = 0; renderStepper(); });
 
+      // Real OKX BTC-USDT Latency-Race Decay Explorer
+      const latRows = [
+        { label: "0us RTT", tier: "Ideal Zero-Latency (0us)", fills: 59, late: 0, mo: -0.62, note: "Zero cancel-race losses (0/59). Even at 0us, unskewed BBO quoting on tight BTC spreads faces -0.62 bps Glosten-Milgrom adverse selection." },
+        { label: "1ms RTT", tier: "Cross-Connect (500us 1-way)", fills: 59, late: 1, mo: -0.62, note: "Colocation cross-connect experiences just 1 cancel-too-late race across 59 fills while preserving near-zero latency fill quality." },
+        { label: "10ms RTT", tier: "Regional Fiber (5ms 1-way)", fills: 51, late: 9, mo: -0.52, note: "At 10ms RTT, cancel-too-late races spike to 9 (17.6% of fills) as fast aggressive sweeps beat in-flight cancel messages." },
+        { label: "50ms RTT", tier: "Cloud VM (25ms 1-way)", fills: 40, late: 6, mo: -0.54, note: "Higher round-trip delay reduces passive fill participation (59 -> 40) while 15% of remaining fills lose cancel races." },
+        { label: "200ms RTT", tier: "Cross-Region Cloud (100ms)", fills: 30, late: 4, mo: -0.62, note: "Half of passive fill opportunities vanish as delayed quotes arrive behind fast-moving top-of-book ticks." },
+        { label: "500ms RTT", tier: "Retail API (250ms 1-way)", fills: 19, late: 6, mo: -1.04, note: "Severe latency tax: 31.6% of all fills (6/19) lose cancel races and 5-second adverse-selection markout worsens 1.68x (-0.62 -> -1.04 bps)!" }
+      ];
+      let selLat = 5;
+
+      function drawLatency() {
+        const btns = $("lat-btns");
+        btns.textContent = "";
+        latRows.forEach((row, idx) => {
+          const b = document.createElement("button");
+          b.type = "button";
+          b.className = "btn" + (idx === selLat ? " btn-primary" : "");
+          b.textContent = row.label;
+          b.addEventListener("click", () => { selLat = idx; drawLatency(); });
+          btns.appendChild(b);
+        });
+
+        const r = latRows[selLat];
+        $("lat-tier").textContent = r.tier;
+        $("lat-fills").textContent = String(r.fills);
+        $("lat-late").textContent = `${r.late} (${((100 * r.late) / Math.max(1, r.fills)).toFixed(1)}% of fills)`;
+        $("lat-mo").textContent = `${r.mo.toFixed(2)} bps`;
+        $("lat-note").textContent = r.note;
+
+        const isDark = document.documentElement.getAttribute("data-theme") !== "light";
+        const cInk = isDark ? "#e9effa" : "#0f172a";
+        const cMuted = isDark ? "#98aac7" : "#475569";
+        const cGrid = isDark ? "#273654" : "#cbd5e1";
+        const cAccent = isDark ? "#38bdf8" : "#1d4ed8";
+        const cBad = "#ef4444";
+
+        const svg = $("lat-svg");
+        svg.textContent = "";
+        const ns = "http://www.w3.org/2000/svg";
+        const add = (tag, attrs, txt) => {
+          const el = document.createElementNS(ns, tag);
+          Object.entries(attrs).forEach(([k, v]) => el.setAttribute(k, String(v)));
+          if (txt !== undefined) el.textContent = txt;
+          svg.appendChild(el);
+          return el;
+        };
+
+        add("text", { x: 16, y: 18, fill: cInk, "font-size": 11.5, "font-weight": 700 }, "5s Adverse Markout (bps, deeper = worse) by RTT");
+        const baseY = 34;
+        const maxAbs = 1.2;
+        const barH = 22;
+        const gap = 8;
+        latRows.forEach((row, idx) => {
+          const y = baseY + idx * (barH + gap);
+          const w = Math.round((Math.abs(row.mo) / maxAbs) * 250);
+          add("text", { x: 74, y: y + 15, fill: idx === selLat ? cInk : cMuted, "font-size": 10.5, "text-anchor": "end", "font-family": "monospace", "font-weight": idx === selLat ? 700 : 400 }, row.label);
+          add("rect", { x: 82, y: y + 2, width: 260, height: barH - 4, rx: 4, fill: cGrid, opacity: 0.45 });
+          add("rect", { x: 82, y: y + 2, width: w, height: barH - 4, rx: 4, fill: idx === 5 ? cBad : (idx === selLat ? cAccent : "#64748b") });
+          add("text", { x: 350, y: y + 15, fill: idx === 5 ? cBad : cInk, "font-size": 10.5, "font-family": "monospace", "font-weight": idx === selLat ? 700 : 400 }, `${row.mo.toFixed(2)} bps`);
+        });
+      }
+
       drawAS();
       renderStepper();
+      drawLatency();
     })();
   </script>
 </body>

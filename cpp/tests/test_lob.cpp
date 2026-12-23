@@ -4,6 +4,7 @@
 #include <vector>
 
 #include "apex_lob/flat_order_book.hpp"
+#include "apex_lob/latency_sim.hpp"
 #include "apex_lob/order_book.hpp"
 
 using namespace apex_lob;
@@ -184,12 +185,118 @@ static void test_differential_fuzz_map_vs_flat_book() {
     }
 }
 
+static void test_latency_queue_and_cancel_race_mechanics() {
+    // 1. FIFO Queue Conservation:
+    //    Resting bid at 10000 sits behind 100 lots of queue depth.
+    //    An 80-lot sell at 10000 MUST NOT fill us (0 fills); a subsequent 50-lot sell fills exactly 30 lots!
+    {
+        std::vector<TapeEvent> tape = {
+            {1000, TapeKind::Quote, Side::Buy,  10000, 100},
+            {1000, TapeKind::Quote, Side::Sell, 10002, 100},
+            {2000, TapeKind::Trade, Side::Sell, 10000, 80},   // drains queue_ahead 100 -> 20 (0 fill!)
+            {3000, TapeKind::Trade, Side::Sell, 10000, 50},   // drains remaining 20 + fills 30 of our quote!
+        };
+        LatencySimConfig cfg{};
+        cfg.md_latency_us = 0;
+        cfg.oe_latency_us = 0;
+        cfg.quote_qty_lots = 100;
+        cfg.half_spread_ticks = 1.0;
+        auto res = LatencyReplayEngine(cfg).run(tape);
+        assert(res.total_fills == 1);
+        assert(res.filled_lots == 30);
+        assert(res.final_inventory_lots == 30);
+    }
+
+    // 2. Cancel-vs-Fill Latency Race:
+    //    Market sits at 10000 / 10002 (mid=10001). With half_spread=1.0 -> Bid=10000, Ask=10002.
+    //    At t=5000us, Ask drops to 10001 and Bid drops to 9999 (mid=10000 -> target Bid=9999, wait with half_spread=2.0:
+    //    initially Bid=9999; let's keep half_spread=1.5 -> at mid=10001: floor(9999.5)=9999; at mid=10000.5: floor(9999)=9999).
+    //    Cleanest exact race:
+    //    t=1000us: Bid=10000, Ask=10004 (mid=10002, half_spread=2.0 -> Bid=10000, Ask=10004)
+    //    t=5000us: Ask drops to 10001 (mid=10000.5 -> floor(10000.5 - 2.0) = 9998! Fast MM pulls 10000 -> re-quotes 9998!)
+    //    t=7000us: Aggressive seller sweeps through 10000 at 9999!
+    //    - Fast (0us): already moved bid down to 9998 -> 0 fills, 1 successful cancel!
+    //    - Slow (2500us one-way / 5000us RTT): still resting stale bid at 10000 -> picked off at 10000!
+    {
+        std::vector<TapeEvent> tape = {
+            {1000, TapeKind::Quote, Side::Buy,  10000, 50},
+            {1000, TapeKind::Quote, Side::Sell, 10004, 50},
+            {5000, TapeKind::Quote, Side::Sell, 10001, 50},
+            {7000, TapeKind::Trade, Side::Sell, 9999,  200},
+            {9000, TapeKind::Quote, Side::Buy,  9998,  50},
+            {9000, TapeKind::Quote, Side::Sell, 9999,  50},
+        };
+
+        LatencySimConfig fast{};
+        fast.md_latency_us = 0;
+        fast.oe_latency_us = 0;
+        fast.quote_qty_lots = 100;
+        fast.half_spread_ticks = 2.0;
+        auto r_fast = LatencyReplayEngine(fast).run(tape);
+        assert(r_fast.total_fills == 0);
+        assert(r_fast.cancels_succeeded >= 1);
+
+        LatencySimConfig slow = fast;
+        slow.md_latency_us = 2500;
+        slow.oe_latency_us = 2500;
+        auto r_slow = LatencyReplayEngine(slow).run(tape);
+        assert(r_slow.total_fills == 1);
+        assert(r_slow.cancel_race_pickoffs == 1);
+        assert(r_slow.mtm_pnl_usd < 0.0);  // picked off at 10000 while market fell to 9998.5!
+    }
+
+    // 3. No Phantom Quote-Cancel Fills + Zero Stale Queue Ahead:
+    //    t=1000: Bid=10000/50, Ask=10002/50 -> at RTT=10000us, bid rests at t=11000 behind 50 lots.
+    //    t=15000 (AFTER bid is resting!): another maker cancels 10000 so exch_bid drops to 9999 while Ask stays 10002.
+    //      -> ZERO phantom fills! AND stale queue_ahead_lots MUST reset to 0!
+    //    t=16000: a 20-lot sell trade hits 10000 -> MUST fill all 20 lots immediately (not blocked by stale 50 lots)!
+    {
+        std::vector<TapeEvent> tape = {
+            {1000,  TapeKind::Quote, Side::Buy,  10000, 50},
+            {1000,  TapeKind::Quote, Side::Sell, 10002, 50},
+            {15000, TapeKind::Quote, Side::Buy,  9999,  50},
+            {15000, TapeKind::Quote, Side::Sell, 10002, 50},
+            {16000, TapeKind::Trade, Side::Sell, 10000, 20},
+        };
+        LatencySimConfig cfg{};
+        cfg.md_latency_us = 5000;
+        cfg.oe_latency_us = 5000;
+        cfg.quote_qty_lots = 100;
+        cfg.half_spread_ticks = 1.0;
+        auto r = LatencyReplayEngine(cfg).run(tape);
+        assert(r.total_fills == 1);
+        assert(r.filled_lots == 20);  // 0 phantom fill at t=15000; exact 20-lot fill at t=16000 with queue_ahead=0!
+    }
+
+    // 4. Behind-BBO Queue Inheritance (No Queue-Jumping):
+    //    t=1000: Bid=10000/50, Ask=10004/50 (mid=10002); with half_spread=3.0 -> Bid rests BEHIND BBO at 9999.
+    //    t=2000: Market retreats to Bid=9999/80, Ask=10001/50 -> our 9999 bid inherits 80 lots ahead (no queue jumping!).
+    //    t=3000: 60-lot sell at 9999 -> drains 80 -> 20 ahead -> MUST NOT fill us!
+    {
+        std::vector<TapeEvent> tape = {
+            {1000, TapeKind::Quote, Side::Buy,  10000, 50},
+            {1000, TapeKind::Quote, Side::Sell, 10004, 50},
+            {2000, TapeKind::Quote, Side::Buy,  9999,  80},
+            {2000, TapeKind::Quote, Side::Sell, 10001, 50},
+            {3000, TapeKind::Trade, Side::Sell, 9999,  60},
+        };
+        LatencySimConfig cfg{};
+        cfg.md_latency_us = 0;
+        cfg.oe_latency_us = 0;
+        cfg.quote_qty_lots = 100;
+        cfg.half_spread_ticks = 3.0;
+        auto r = LatencyReplayEngine(cfg).run(tape);
+        assert(r.total_fills == 0);
+    }
+}
+
 int main() {
     test_fifo_price_time_priority();
     test_ioc_fok_post_only_semantics();
     test_cancel_and_modify_queue_priority();
     test_pool_growth_and_duplicate_id_guard();
     test_differential_fuzz_map_vs_flat_book();
-    std::cout << "[PASS] All 5 C++20 Limit Order Book suites passed (incl. 10,000-op std::map vs FlatOrderBook fuzz)!\n";
+    test_latency_queue_and_cancel_race_mechanics();
+    std::cout << "[PASS] All 6 C++20 Limit Order Book & Latency-Race suites passed (incl. 10k fuzz + queue/race tests)!\n";
     return 0;
 }

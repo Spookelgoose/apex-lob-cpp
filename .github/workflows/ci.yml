@@ -29,3 +29,6 @@ jobs:
 
       - name: Run 1,000,000-Op Head-to-Head C++20 Benchmark
         run: ./build/lob_bench
+
+      - name: Run Real Exchange L2 Tick Replay & Latency-Race Sweep
+        run: ./build/lob_replay data/okx_btc_usdt_l2_sample.csv

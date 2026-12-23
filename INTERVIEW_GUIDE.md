@@ -42,3 +42,8 @@ Crisp 30-second answers to the exact technical questions Hong Kong prop shops & 
 ### 10. Why did your Windows benchmark show `p50 = 100 ns`, and how did you benchmark cleanly?
 - Windows `std::chrono::steady_clock` backs onto `QueryPerformanceCounter` (100 ns tick granularity), which quantizes sub-100ns single-op calls to 0 or 100 ns and adds QPC call overhead inside tight loops.
 - That's why `bench_lob.cpp` runs **two separate passes** over the identical 1,000,000-op sequence: Pass 1 measures pure uninstrumented wall-clock throughput (**`65.2 ns/op`, `15.33M ops/sec`** on `FlatOrderBook` vs. **`120.2 ns/op`, `8.32M ops/sec`** on `std::map`), and Pass 2 records per-op `p50/p99/p99.9` tail latencies (`100 / 600 / 800 ns` vs. `100 / 700 / 1600 ns`).
+
+### 11. How do you model FIFO queue position and cancel-vs-fill latency races on real exchange L2 data?
+- In `latency_sim.hpp`, a discrete-event min-heap separates **market-data propagation (`md_latency_us`)** from **order-entry/cancel delay (`oe_latency_us`)**, and coalesces simultaneous Bid/Ask updates into atomic BBO snapshots so the strategy never sees torn quotes.
+- Passive quotes join the **back** of `queue_ahead_lots` (and inherit real top depth via a `behind_bbo` flag if placed deeper than BBO — zero queue-jumping!). Rival maker cancels never cause phantom fills: quotes are swept by BBO only when the opposing side crosses our price (`best_ask <= our_bid`).
+- On 1,273 real live OKX BTC-USDT `bbo-tbt` events, increasing RTT from `0 μs` to `500 ms` increased in-flight `CancelLate` race losses from `0` to `32%` of fills and degraded 5-second zero-order-hold markout **1.68×** (`-0.62 bps` → `-1.04 bps`).

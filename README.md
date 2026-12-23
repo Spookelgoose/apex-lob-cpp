@@ -58,6 +58,22 @@ Both strategies submit real `POST_ONLY` orders and `O(1)` cancels into the compi
 ### 2. Implementation Shortfall (`TWAP` vs. `Market Sweep`)
 Measures exact execution slippage in basis points when executing a large institutional parent order against the C++20 L2 order book (`Market Sweep` walking deep up the ask ladder vs. `TWAP` slicing).
 
+### 3. Real Exchange L2 Tick Replay & Network Latency-Race Lab (`v1.0.0`)
+Includes a zero-dependency stdlib **RFC 6455 WebSocket** recorder (`python -m apex_lob record --mode ws`) streaming live OKX `bbo-tbt` (10 ms BBO) + millisecond trades, and an event-driven C++20 simulator (`cpp/include/apex_lob/latency_sim.hpp`) with strictly separate market-data (`md_latency_us`) and order-entry (`oe_latency_us`) delays, exact FIFO `queue_ahead_lots` + behind-BBO queue inheritance, crossing-only fill invariants (zero phantom fills on rival cancels), and zero-order-hold 5-second post-fill markout.
+
+Measured across **1,273 live OKX BTC-USDT tick-by-tick events** (`1,186 bbo-tbt quotes + 87 millisecond trades`, `data/okx_btc_usdt_l2_sample.csv`):
+
+| One-Way / RTT | Latency Regime | Fills | Cancel-Too-Late | 5s Markout (bps) |
+| :--- | :--- | ---: | ---: | ---: |
+| `0 μs / 0 μs` | Ideal Zero-Latency | `59` | **`0`** | `-0.62 bps` |
+| `500 μs / 1 ms` | Exchange Cross-Connect | `59` | **`1`** | `-0.62 bps` |
+| `5 ms / 10 ms` | Regional Fiber | `51` | **`9`** | `-0.52 bps` |
+| `25 ms / 50 ms` | Cloud VM | `40` | **`6`** | `-0.54 bps` |
+| `100 ms / 200 ms` | Cross-Region Cloud | `30` | **`4`** | `-0.62 bps` |
+| `250 ms / 500 ms` | Retail API | `19` | **`6`** *(32% of fills)* | **`-1.04 bps`** *(1.68× worse)* |
+
+*Microstructure takeaway:* Even at `0 μs`, unskewed BBO quoting on tight BTC-USDT spreads experiences `-0.62 bps` Glosten-Milgrom adverse selection; pushing round-trip latency to `500 ms` drives cancel-race losses up to 32% of fills and degrades 5-second markout by **1.68×**.
+
 ---
 
 ## Quick Start
@@ -79,8 +95,10 @@ make bench
 PYTHONPATH=python python3 -m apex_lob serve --open
 ```
 
-### CLI Benchmarks
+### CLI Benchmarks & Real Exchange Tick Replay
 ```powershell
+.\build\lob_replay.exe data/okx_btc_usdt_l2_sample.csv
+$env:PYTHONPATH="python"; python -m apex_lob record --mode ws --symbol BTC-USDT --duration 30 --out data/live_capture.csv
 $env:PYTHONPATH="python"; python -m apex_lob sim-mm --steps 600 --gamma 0.08 --toxic 0.14
 $env:PYTHONPATH="python"; python -m apex_lob sim-exec --qty 400 --slices 20
 ```
