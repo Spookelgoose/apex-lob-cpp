@@ -1,6 +1,7 @@
 # ApexLOB — Low-Latency C++20 Limit Order Book & Quantitative Market-Making Lab
 
 [![ApexLOB CI](https://github.com/Spookelgoose/apex-lob-cpp/actions/workflows/ci.yml/badge.svg)](https://github.com/Spookelgoose/apex-lob-cpp/actions/workflows/ci.yml)
+&nbsp; [**Live Interactive GitHub Pages Showcase →**](https://spookelgoose.github.io/apex-lob-cpp/)
 
 A production-style **C++20 price-time priority (FIFO) Limit Order Book** featuring **two verified matching engines** (`OrderBook` with `std::map` and `FlatOrderBook` with an `O(1)` direct-indexed price array, C++20 `<bit>` occupancy bitset, and zero-malloc open-addressed `FlatIdIndex`), a zero-dependency **Python `ctypes` C-ABI bridge**, a **causal Avellaneda-Stoikov (2008) market-making lab**, a **TWAP vs. Market-Sweep execution impact analyzer**, and an **interactive local web terminal**.
 
