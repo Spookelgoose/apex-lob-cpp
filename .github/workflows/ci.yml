@@ -1,0 +1,31 @@
+name: ApexLOB C++20 & Python CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Build C++20 Shared Library, Tests & Benchmarks
+        run: make all
+
+      - name: Run C++20 Unit & 10,000-Op Differential Fuzz Tests
+        run: ./build/lob_tests
+
+      - name: Run Python ctypes Bridge, Quant Strategy & Web Security Tests
+        run: PYTHONPATH=python python3 -m unittest discover -s python/tests -v
+
+      - name: Run 1,000,000-Op Head-to-Head C++20 Benchmark
+        run: ./build/lob_bench

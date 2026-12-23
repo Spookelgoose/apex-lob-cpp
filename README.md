@@ -1,21 +1,22 @@
 # ApexLOB — Low-Latency C++20 Limit Order Book & Quantitative Market-Making Lab
 
-A production-style **C++20 price-time priority (FIFO) Limit Order Book matching engine** with a zero-dependency **Python `ctypes` C-ABI bridge**, **Avellaneda-Stoikov (2008) optimal market-making simulator**, **TWAP vs. Market-Sweep execution impact analyzer**, and an **interactive local web terminal**.
+[![ApexLOB CI](https://github.com/Spookelgoose/apex-lob-cpp/actions/workflows/ci.yml/badge.svg)](https://github.com/Spookelgoose/apex-lob-cpp/actions/workflows/ci.yml)
+
+A production-style **C++20 price-time priority (FIFO) Limit Order Book** featuring **two verified matching engines** (`OrderBook` with `std::map` and `FlatOrderBook` with an `O(1)` direct-indexed price array, C++20 `<bit>` occupancy bitset, and zero-malloc open-addressed `FlatIdIndex`), a zero-dependency **Python `ctypes` C-ABI bridge**, a **causal Avellaneda-Stoikov (2008) market-making lab**, a **TWAP vs. Market-Sweep execution impact analyzer**, and an **interactive local web terminal**.
 
 ---
 
 ## Measured Native C++20 Performance (`-O3`, MinGW-w64 / GCC)
 
-Measured on a 500,000-operation mixed exchange workload (**55% Limit / 30% Cancel / 15% IOC Cross**, pre-generated outside the timed loop):
+Head-to-head benchmark on **1,000,000 pre-generated mixed exchange operations** (**55% Limit / 30% Cancel / 15% IOC Cross**, `262,144` initial slab/table slots for both engines, `356,338` fills / `4,627,980` volume / `100,082` active resting orders — **100% exact match**):
 
-| Metric | Measured Result | Engineering Design |
-| :--- | ---: | :--- |
-| **Sustained Throughput** | **~9.98M ops/sec** | Pre-allocated contiguous slab pool (`std::vector<OrderNode>`) |
-| **Mean / p50 Latency** | **~100 ns** *(100 ns QPC tick)* | Zero `new`/`delete` allocations on hot matching path |
-| **Tail Latency (p99 / p99.9)** | **200 ns / 600 ns** | Intrusive doubly-linked FIFO queues + hash index |
-| **Fills Executed / Volume** | **145,385 fills / 1.89M sh** | Fixed-point `int64_t` integer ticks (zero float drift) |
+| Engine Architecture | Pure Throughput | Mean Latency | p50 / p99 / p99.9 | Speedup vs. `std::map` |
+| :--- | ---: | ---: | ---: | ---: |
+| **`OrderBook`** (`std::map` + `std::unordered_map` + slab pool) | **8.32M ops/sec** | **120.2 ns/op** | `100 / 700 / 1600 ns` | `1.00×` (baseline) |
+| **`FlatOrderBook`** (`O(1)` array + `<bit>` bitset + `FlatIdIndex` + slab pool) | **15.33M ops/sec** | **65.2 ns/op** | **`100 / 600 / 800 ns`** | **`1.84×` (`2.0×` lower p99.9)** |
 
-*(Note: On Windows, `std::chrono::steady_clock` uses QPC with 100 ns granularity, so single-operation percentiles quantize to 100 ns multiples; average latency across 500,000 operations is `0.0501 s / 500,000 = 100.2 ns/op`.)*
+- **Differential Fuzz Verified:** A **10,000-operation randomized differential fuzz test** (`Limit`, `PostOnly`, `IOC`, `FOK`, `Market`, `Cancel`, and `Modify`) asserts bit-for-bit equivalence between `OrderBook` and `FlatOrderBook` on every single step (status, fills, VWAP ticks, top-of-book, active counts, cancels, and modifies).
+- *(Note: Throughput and mean latency are measured in a pure hot loop without per-op clock overhead; per-op percentiles are measured in a separate `steady_clock` pass. On Windows, `steady_clock` uses 100 ns QPC ticks, so single-op percentiles quantize to 100 ns multiples.)*
 
 ---
 
@@ -25,17 +26,18 @@ Measured on a 500,000-operation mixed exchange workload (**55% Limit / 30% Cance
 flowchart LR
     UI["Interactive Web Terminal<br/>(HTML/CSS/SVG + Loopback API)"] --> PY["Python Quant Lab<br/>(Avellaneda-Stoikov, TWAP, ctypes)"]
     PY --> ABI["extern 'C' C-ABI<br/>(lob_engine.dll / .so)"]
-    ABI --> BOOK["C++20 OrderBook Engine<br/>(Bids/Asks Maps + Hash Index + Slab Pool)"]
+    ABI --> BOOK["C++20 Matching Engines<br/>(OrderBook std::map + FlatOrderBook O(1) Array &amp; &lt;bit&gt; Bitset)"]
 ```
 
-| Operation | Complexity | Implementation Detail |
-| :--- | :--- | :--- |
-| **Add Passive Limit** | `O(log M)` | `O(1)` slab allocation + `O(1)` intrusive tail append (`M` = active price levels) |
-| **Cancel by Order ID** | **`O(1)`** *(amortized)* | Hash lookup (`order_id -> pool_idx`) + `O(1)` intrusive doubly-linked unlink |
-| **Modify (Reduce Qty)** | **`O(1)`** | In-place quantity reduction **preserving FIFO queue priority** (NASDAQ ITCH rule) |
-| **Modify (Price / Increase Qty)** | `O(log M)` | Cancel + re-insert at back of queue (loses time priority) |
-| **FOK (Fill-Or-Kill)** | `O(K)` | Atomic pre-scan of fillable depth before mutating a single resting order |
-| **Post-Only (Maker)** | `O(1)` | Rejects immediately if price crosses best opposing quote |
+| Operation | `OrderBook` (`std::map`) | `FlatOrderBook` (HFT Path) | Implementation Detail |
+| :--- | :--- | :--- | :--- |
+| **Add Passive Limit** | `O(log M)` | **`O(1)`** | Direct tick-index into contiguous `PriceLevel[]` + `O(1)` slab & `FlatIdIndex` insert |
+| **Next Best Level Scan** | `O(1)` amortized | **`O(1)` hardware scan** | 64-bit occupancy bitset scanned with C++20 `std::countr_zero` / `std::countl_zero` |
+| **Cancel by Order ID** | `O(1)` amortized | **`O(1)` zero-malloc** | Open-addressed `FlatIdIndex` (backward-shift delete, no tombstones) + intrusive DLL unlink |
+| **Modify (Reduce Qty)** | **`O(1)`** | **`O(1)`** | In-place quantity reduction **preserving FIFO queue priority** (NASDAQ ITCH rule) |
+| **Modify (Price / Increase Qty)** | `O(log M)` | **`O(1)`** | Cancel + re-insert at back of queue (loses time priority) |
+| **FOK (Fill-Or-Kill)** | `O(K)` | `O(K)` | Atomic pre-scan of fillable depth before mutating a single resting order |
+| **Post-Only (Maker)** | `O(1)` | `O(1)` | Rejects immediately if price crosses best opposing quote |
 
 ---
 

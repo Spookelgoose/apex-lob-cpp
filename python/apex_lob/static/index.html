@@ -4,7 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>ApexLOB — C++20 Limit Order Book &amp; Market-Making Lab</title>
-  <link rel="stylesheet" href="/static/styles.css?v=0.1.0" />
+  <link rel="stylesheet" href="/static/styles.css?v=0.2.0" />
 </head>
 <body>
   <a class="skip-link" href="#main-content">Skip to content</a>
@@ -19,7 +19,7 @@
         </div>
       </div>
       <div class="topbar-controls">
-        <span class="pill pill-good">C++20 -O3 Active (~10.0M ops/s)</span>
+        <span class="pill pill-good">C++20 -O3 (15.33M ops/s FlatBook)</span>
         <button id="btn-theme" class="btn btn-ghost" type="button">Light Mode</button>
       </div>
     </div>
@@ -234,21 +234,21 @@
 
         <article class="card">
           <div class="card-header">
-            <h3>Measured Native C++20 -O3 Benchmark</h3>
-            <span class="pill pill-good">Zero Hot-Path Malloc</span>
+            <h3>Measured Native C++20 -O3 Head-to-Head (1M Ops)</h3>
+            <span class="pill pill-good">1.84&times; Faster &bull; Zero Hot-Path Malloc</span>
           </div>
           <div class="bench-metrics">
-            <div class="mini-row"><span>Mixed Workload (55% Limit / 30% Cancel / 15% IOC)</span><strong>500,000 ops</strong></div>
-            <div class="mini-row"><span>Sustained Throughput</span><strong class="pos">~9.98M ops/sec</strong></div>
-            <div class="mini-row"><span>Mean / p50 Latency (Windows QPC 100ns tick)</span><strong>~100 ns</strong></div>
-            <div class="mini-row"><span>Tail Latency p99 / p99.9</span><strong>200 ns / 600 ns</strong></div>
-            <div class="mini-row"><span>Data Structures</span><strong>Slab Pool + Intrusive DLL + Hash Index</strong></div>
+            <div class="mini-row"><span>Mixed Workload (55% Limit / 30% Cancel / 15% IOC)</span><strong>1,000,000 ops (356,338 fills)</strong></div>
+            <div class="mini-row"><span><code>OrderBook</code> (<code>std::map</code> + <code>unordered_map</code> + Slab)</span><strong>8.32M ops/s (120.2 ns mean &bull; 1600 ns p99.9)</strong></div>
+            <div class="mini-row"><span><code>FlatOrderBook</code> (O(1) Array + <code>&lt;bit&gt;</code> + <code>FlatIdIndex</code>)</span><strong class="pos">15.33M ops/s (65.2 ns mean &bull; 800 ns p99.9)</strong></div>
+            <div class="mini-row"><span>Measured Speedup &amp; Tail Reduction</span><strong class="pos">1.84&times; Throughput &bull; 2.0&times; Lower p99.9</strong></div>
+            <div class="mini-row"><span>Equivalence Verification</span><strong>10,000-Op Differential Fuzz + 1M Exact Match</strong></div>
           </div>
         </article>
       </div>
     </section>
   </main>
 
-  <script src="/static/app.js?v=0.1.0" defer></script>
+  <script src="/static/app.js?v=0.2.0" defer></script>
 </body>
 </html>

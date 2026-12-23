@@ -1,7 +1,9 @@
 #include <cassert>
 #include <iostream>
+#include <random>
 #include <vector>
 
+#include "apex_lob/flat_order_book.hpp"
 #include "apex_lob/order_book.hpp"
 
 using namespace apex_lob;
@@ -113,11 +115,81 @@ static void test_pool_growth_and_duplicate_id_guard() {
     assert(book.stats().active_orders == 100);
 }
 
+static void test_differential_fuzz_map_vs_flat_book() {
+    // 10,000 randomized exchange operations verifying bit-for-bit equivalence between
+    // std::map OrderBook and O(1) direct-indexed FlatOrderBook!
+    OrderBook ref_book(16384);
+    FlatOrderBook flat_book(1, 20000, 16384);
+
+    std::mt19937_64 rng(20261223ULL);
+    std::vector<uint64_t> live_ids;
+    live_ids.reserve(10000);
+    int64_t mid = 10000;
+    uint64_t next_id = 1;
+
+    for (int step = 0; step < 10000; ++step) {
+        if (step % 200 == 0) mid += static_cast<int64_t>(rng() % 5) - 2;
+        int op = static_cast<int>(rng() % 100);
+
+        if (op < 50 || live_ids.empty()) {
+            Side s = (rng() & 1) ? Side::Sell : Side::Buy;
+            int64_t px = mid + static_cast<int64_t>(rng() % 17) - 8;
+            int64_t qty = static_cast<int64_t>((rng() % 40) + 1);
+            OrderType ot = (op < 35) ? OrderType::Limit
+                         : (op < 40) ? OrderType::PostOnly
+                         : (op < 45) ? OrderType::IOC
+                         : (op < 48) ? OrderType::FOK
+                                     : OrderType::Market;
+            uint64_t oid = next_id++;
+            auto r1 = ref_book.submit(oid, s, ot, ot == OrderType::Market ? 0 : px, qty);
+            auto r2 = flat_book.submit(oid, s, ot, ot == OrderType::Market ? 0 : px, qty);
+            assert(r1.status == r2.status);
+            assert(r1.filled_qty == r2.filled_qty);
+            assert(r1.remaining_qty == r2.remaining_qty);
+            assert(r1.avg_fill_price_ticks_x100 == r2.avg_fill_price_ticks_x100);
+            assert(r1.fill_count == r2.fill_count);
+            if ((ot == OrderType::Limit || ot == OrderType::PostOnly) &&
+                (r1.status == OrderStatus::Accepted || r1.status == OrderStatus::PartiallyFilled)) {
+                live_ids.push_back(oid);
+            }
+        } else if (op < 75) {
+            size_t pick = rng() % live_ids.size();
+            uint64_t oid = live_ids[pick];
+            live_ids[pick] = live_ids.back();
+            live_ids.pop_back();
+            assert(ref_book.cancel(oid) == flat_book.cancel(oid));
+        } else {
+            size_t pick = rng() % live_ids.size();
+            uint64_t oid = live_ids[pick];
+            int64_t new_px = mid + static_cast<int64_t>(rng() % 13) - 6;
+            int64_t new_qty = static_cast<int64_t>((rng() % 30) + 1);
+            auto r1 = ref_book.modify(oid, new_px, new_qty);
+            auto r2 = flat_book.modify(oid, new_px, new_qty);
+            assert(r1.status == r2.status);
+            assert(r1.filled_qty == r2.filled_qty);
+            assert(r1.remaining_qty == r2.remaining_qty);
+            assert(r1.avg_fill_price_ticks_x100 == r2.avg_fill_price_ticks_x100);
+        }
+
+        auto s1 = ref_book.stats();
+        auto s2 = flat_book.stats();
+        assert(s1.best_bid_ticks == s2.best_bid_ticks);
+        assert(s1.best_ask_ticks == s2.best_ask_ticks);
+        assert(s1.active_orders == s2.active_orders);
+        assert(s1.total_fills == s2.total_fills);
+        assert(s1.total_volume == s2.total_volume);
+        assert(s1.last_trade_ticks == s2.last_trade_ticks);
+        assert(s1.total_cancels == s2.total_cancels);
+        assert(s1.total_modifies == s2.total_modifies);
+    }
+}
+
 int main() {
     test_fifo_price_time_priority();
     test_ioc_fok_post_only_semantics();
     test_cancel_and_modify_queue_priority();
     test_pool_growth_and_duplicate_id_guard();
-    std::cout << "[PASS] All 4 C++20 Limit Order Book unit test suites passed!\n";
+    test_differential_fuzz_map_vs_flat_book();
+    std::cout << "[PASS] All 5 C++20 Limit Order Book suites passed (incl. 10,000-op std::map vs FlatOrderBook fuzz)!\n";
     return 0;
 }

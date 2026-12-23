@@ -22,9 +22,10 @@ Crisp 30-second answers to the exact technical questions Hong Kong prop shops & 
 ### 5. How do you guarantee `FOK` (Fill-Or-Kill) atomicity?
 - `can_fill_completely()` performs a read-only walk across opposing price levels up to `limit_price_ticks` **before mutating a single node**. If cumulative depth `< qty`, it returns `Cancelled` immediately with zero rollback needed.
 
-### 6. Why did you use `std::map` for price levels, and how would you optimize it further for production?
-- `std::map` keeps levels sorted cleanly in `O(log M)` where `M` (active price levels) is small (~20–200).
-- **Production HFT upgrade (great follow-up answer!):** Replace `std::map` with a **direct-indexed flat price array** around the mid-price (or a **flat sorted `std::vector`** / bitset-indexed ring buffer) to turn top-of-book lookup and level access into **`O(1)` cache-line reads** with zero pointer chasing, and replace `std::unordered_map` with an open-addressed flat hash table (`robin_hood` / SwissTable).
+### 6. Why build both `OrderBook` (`std::map`) and `FlatOrderBook` (direct array + `<bit>` bitset + `FlatIdIndex`)?
+- `OrderBook` (`std::map` + `std::unordered_map`) supports arbitrary unbounded price ranges cleanly as a reference oracle, hitting **8.32M ops/sec (`120.2 ns/op`, `p99.9 1,600 ns`)** on 1,000,000 mixed ops.
+- `FlatOrderBook` replaces `std::map` with a **direct-indexed contiguous price array + 64-bit occupancy bitset** scanned via C++20 hardware intrinsics (`std::countr_zero`/`std::countl_zero`) AND replaces `std::unordered_map` with a **zero-malloc open-addressed `FlatIdIndex`** (backward-shift deletion, zero tombstones).
+- **Measured result:** **15.33M ops/sec (`65.2 ns/op`)** — **`1.84×` faster throughput** and **`2.0×` lower p99.9 tail latency (`800 ns` vs. `1,600 ns`)**, verified bit-for-bit against `OrderBook` via a **10,000-op randomized differential fuzz test** and exact match on all `356,338` fills in the 1M-op benchmark!
 
 ### 7. Why use an `extern "C"` ABI + `ctypes` instead of `pybind11`?
 - Zero build-system coupling across Python versions and Windows/Linux toolchains — any recruiter can compile one C++20 file and run the Python lab immediately without installing CMake/pybind11/Visual Studio Build Tools.
@@ -38,5 +39,6 @@ Crisp 30-second answers to the exact technical questions Hong Kong prop shops & 
 - It measures `(fair_price[t+5] - fill_price) * side_sign` right after our passive quote gets filled.
 - If markout is deeply negative, informed ("toxic") traders are picking off our stale quotes right before price moves against us.
 
-### 10. Why did your Windows benchmark show `p50 = 100 ns`?
-- Because Windows `std::chrono::steady_clock` backs onto `QueryPerformanceCounter` (100 ns resolution), quantizing sub-100ns calls to 0 or 100 ns. That's why we also measure total elapsed wall-clock over 500,000 ops (`0.0501s` → `100.2 ns/op` mean, `~9.98M ops/sec`).
+### 10. Why did your Windows benchmark show `p50 = 100 ns`, and how did you benchmark cleanly?
+- Windows `std::chrono::steady_clock` backs onto `QueryPerformanceCounter` (100 ns tick granularity), which quantizes sub-100ns single-op calls to 0 or 100 ns and adds QPC call overhead inside tight loops.
+- That's why `bench_lob.cpp` runs **two separate passes** over the identical 1,000,000-op sequence: Pass 1 measures pure uninstrumented wall-clock throughput (**`65.2 ns/op`, `15.33M ops/sec`** on `FlatOrderBook` vs. **`120.2 ns/op`, `8.32M ops/sec`** on `std::map`), and Pass 2 records per-op `p50/p99/p99.9` tail latencies (`100 / 600 / 800 ns` vs. `100 / 700 / 1600 ns`).

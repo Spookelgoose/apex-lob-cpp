@@ -18,10 +18,10 @@ build:
 build/liblob_engine.$(LIB_EXT): cpp/src/c_api.cpp cpp/include/apex_lob/order_book.hpp cpp/include/apex_lob/types.hpp | build
 	$(CXX) $(CXXFLAGS) $(SHARED_FLAG) cpp/src/c_api.cpp -o $@
 
-build/lob_tests: cpp/tests/test_lob.cpp cpp/include/apex_lob/order_book.hpp cpp/include/apex_lob/types.hpp | build
+build/lob_tests: cpp/tests/test_lob.cpp cpp/include/apex_lob/order_book.hpp cpp/include/apex_lob/flat_order_book.hpp cpp/include/apex_lob/types.hpp | build
 	$(CXX) $(CXXFLAGS) cpp/tests/test_lob.cpp -o $@
 
-build/lob_bench: cpp/bench/bench_lob.cpp cpp/include/apex_lob/order_book.hpp cpp/include/apex_lob/types.hpp | build
+build/lob_bench: cpp/bench/bench_lob.cpp cpp/include/apex_lob/order_book.hpp cpp/include/apex_lob/flat_order_book.hpp cpp/include/apex_lob/types.hpp | build
 	$(CXX) $(CXXFLAGS) cpp/bench/bench_lob.cpp -o $@
 
 test: all
