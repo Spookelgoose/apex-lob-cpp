@@ -83,7 +83,8 @@ def _seed_playground_book(book: CppOrderBook) -> tuple[int, list[dict[str, Any]]
         book.submit(oid, Side.SELL, OrderType.LIMIT, a_px, qty)
         resting.append({"order_id": oid, "side": "SELL", "price": round(a_px * TICK_SIZE, 2), "qty": qty})
         oid += 1
-    book.pop_fills(512)
+    while book.pop_fills(512):
+        pass
     return oid, resting
 
 
@@ -129,19 +130,22 @@ class PlaygroundState:
             oid = self.next_oid
             self.next_oid += 1
             res = self.book.submit(oid, SIDE_MAP[side_k], otype, price_ticks, qty)
-            new_fills = self.book.pop_fills(256)
-            for f in new_fills:
-                self.tape.insert(
-                    0,
-                    {
-                        "seq_no": f.seq_no,
-                        "maker_id": f.maker_order_id,
-                        "taker_id": f.taker_order_id,
-                        "price": f.price,
-                        "qty": f.qty,
-                        "aggressor": f.aggressor_side.name,
-                    },
-                )
+            while True:
+                batch = self.book.pop_fills(256)
+                if not batch:
+                    break
+                for f in batch:
+                    self.tape.insert(
+                        0,
+                        {
+                            "seq_no": f.seq_no,
+                            "maker_id": f.maker_order_id,
+                            "taker_id": f.taker_order_id,
+                            "price": f.price,
+                            "qty": f.qty,
+                            "aggressor": f.aggressor_side.name,
+                        },
+                    )
             self.tape = self.tape[:40]
             snap = self._snapshot_locked()
             snap["last_result"] = {

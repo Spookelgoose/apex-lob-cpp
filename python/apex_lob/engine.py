@@ -221,6 +221,7 @@ _MAX_POOL_CAP = (1 << 30) - 1
 _MAX_UINT64 = (1 << 64) - 1
 _MIN_INT64 = -(1 << 63)
 _MAX_INT64 = (1 << 63) - 1
+_MAX_BATCH = 16384
 
 
 def _check_uint64(val: int, name: str) -> int:
@@ -232,6 +233,12 @@ def _check_uint64(val: int, name: str) -> int:
 def _check_int64(val: int, name: str) -> int:
     if isinstance(val, bool) or not isinstance(val, int) or not (_MIN_INT64 <= val <= _MAX_INT64):
         raise ValueError(f"{name} must be an integer in [-2^63, 2^63-1]")
+    return val
+
+
+def _check_batch_limit(val: int, name: str) -> int:
+    if isinstance(val, bool) or not isinstance(val, int) or not (1 <= val <= _MAX_BATCH):
+        raise ValueError(f"{name} must be an integer in [1, {_MAX_BATCH}]")
     return val
 
 
@@ -283,11 +290,17 @@ class CppOrderBook:
         qty: int,
     ) -> OrderResult:
         h = self._require_handle()
+        if isinstance(side, bool):
+            raise ValueError("side must be a valid Side enum value")
+        if isinstance(order_type, bool):
+            raise ValueError("order_type must be a valid OrderType enum value")
+        side_enum = Side(side)
+        order_type_enum = OrderType(order_type)
         raw = self._lib.lob_submit(
             h,
             _check_uint64(order_id, "order_id"),
-            int(side),
-            int(order_type),
+            int(side_enum),
+            int(order_type_enum),
             _check_int64(price_ticks, "price_ticks"),
             _check_int64(qty, "qty"),
         )
@@ -336,10 +349,11 @@ class CppOrderBook:
 
     def get_depth(self, max_levels: int = 10) -> tuple[list[PriceLevel], list[PriceLevel]]:
         h = self._require_handle()
-        buf_b = (_CPriceLevel * max_levels)()
-        buf_a = (_CPriceLevel * max_levels)()
-        nb = self._lib.lob_get_depth(h, 0, max_levels, buf_b)
-        na = self._lib.lob_get_depth(h, 1, max_levels, buf_a)
+        limit = _check_batch_limit(max_levels, "max_levels")
+        buf_b = (_CPriceLevel * limit)()
+        buf_a = (_CPriceLevel * limit)()
+        nb = self._lib.lob_get_depth(h, 0, limit, buf_b)
+        na = self._lib.lob_get_depth(h, 1, limit, buf_a)
         bids = [
             PriceLevel(
                 price_ticks=int(buf_b[i].price_ticks),
@@ -362,8 +376,9 @@ class CppOrderBook:
 
     def pop_fills(self, max_fills: int = 256) -> list[FillEvent]:
         h = self._require_handle()
-        buf = (_CFillEvent * max_fills)()
-        n = self._lib.lob_pop_fills(h, max_fills, buf)
+        limit = _check_batch_limit(max_fills, "max_fills")
+        buf = (_CFillEvent * limit)()
+        n = self._lib.lob_pop_fills(h, limit, buf)
         return [
             FillEvent(
                 seq_no=int(buf[i].seq_no),

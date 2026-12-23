@@ -34,6 +34,7 @@ public:
     size_t size() const { return size_; }
 
     int32_t find(uint64_t key) const {
+        if (key == 0) return kNullIdx;
         size_t idx = hash_u64(key) & mask_;
         while (true) {
             const Slot& s = slots_[idx];
@@ -44,11 +45,18 @@ public:
     }
 
     void insert(uint64_t key, int32_t val) {
+        if (key == 0) {
+            throw std::invalid_argument("FlatIdIndex key must be non-zero");
+        }
         if ((size_ + 1) * 10 >= slots_.size() * 6) {
             rehash(slots_.size() * 2);
         }
         size_t idx = hash_u64(key) & mask_;
         while (slots_[idx].key != 0) {
+            if (slots_[idx].key == key) {
+                slots_[idx].val = val;
+                return;
+            }
             idx = (idx + 1) & mask_;
         }
         slots_[idx] = Slot{key, val};
@@ -56,6 +64,7 @@ public:
     }
 
     bool erase(uint64_t key) {
+        if (key == 0) return false;
         size_t idx = hash_u64(key) & mask_;
         while (slots_[idx].key != key) {
             if (slots_[idx].key == 0) return false;
@@ -126,8 +135,8 @@ public:
         int64_t max_price_ticks = 200000,
         size_t initial_pool_capacity = 262144
     )
-        : min_tick_(min_price_ticks),
-          num_ticks_(static_cast<size_t>(std::max<int64_t>(1, max_price_ticks - min_price_ticks + 1))),
+        : min_tick_(validate_min_tick(min_price_ticks, max_price_ticks)),
+          num_ticks_(compute_num_ticks(min_price_ticks, max_price_ticks)),
           num_words_((num_ticks_ + 63) / 64),
           bid_levels_(num_ticks_),
           ask_levels_(num_ticks_),
@@ -234,10 +243,27 @@ private:
     using WideInt = long double;
 #endif
 
-    inline bool in_range(int64_t tick) const {
-        return tick >= min_tick_ && static_cast<uint64_t>(tick - min_tick_) < num_ticks_;
+    static int64_t validate_min_tick(int64_t min_price_ticks, int64_t max_price_ticks) {
+        if (min_price_ticks < 1 || max_price_ticks < min_price_ticks) {
+            throw std::invalid_argument("FlatOrderBook requires min_price_ticks >= 1 and max_price_ticks >= min_price_ticks");
+        }
+        return min_price_ticks;
     }
-    inline size_t to_slot(int64_t tick) const { return static_cast<size_t>(tick - min_tick_); }
+
+    static size_t compute_num_ticks(int64_t min_price_ticks, int64_t max_price_ticks) {
+        const uint64_t span = static_cast<uint64_t>(max_price_ticks) - static_cast<uint64_t>(min_price_ticks);
+        if (span >= std::numeric_limits<size_t>::max()) {
+            throw std::invalid_argument("FlatOrderBook tick range overflow");
+        }
+        return static_cast<size_t>(span + 1ULL);
+    }
+
+    inline bool in_range(int64_t tick) const {
+        return tick >= min_tick_ && (static_cast<uint64_t>(tick) - static_cast<uint64_t>(min_tick_)) < num_ticks_;
+    }
+    inline size_t to_slot(int64_t tick) const {
+        return static_cast<size_t>(static_cast<uint64_t>(tick) - static_cast<uint64_t>(min_tick_));
+    }
     inline int64_t to_tick(size_t slot) const { return min_tick_ + static_cast<int64_t>(slot); }
 
     inline void set_bit(std::vector<uint64_t>& bits, size_t slot) {

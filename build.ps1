@@ -1,5 +1,5 @@
 $ErrorActionPreference = "Stop"
-Set-Location "S:\Gemini\apex_lob"
+Set-Location $PSScriptRoot
 New-Item -ItemType Directory -Force -Path "build" | Out-Null
 
 Write-Host "Building C++20 shared library (build/lob_engine.dll)..."

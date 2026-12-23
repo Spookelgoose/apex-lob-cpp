@@ -22,6 +22,7 @@ import ssl
 import struct
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
@@ -58,7 +59,8 @@ def _http_get_json(url: str, timeout: float = 8.0) -> dict[str, Any]:
 
 def fetch_okx_l2_top(symbol: str = "BTC-USDT", tick_scale: int = 10, lot_scale: int = 10000) -> list[TapeEvent]:
     """Fetch top-of-book Bid & Ask price + depth from OKX public L2 order book."""
-    data = _http_get_json(f"{OKX_BASE}/books?instId={symbol}&sz=5")
+    q_sym = urllib.parse.quote(str(symbol), safe="")
+    data = _http_get_json(f"{OKX_BASE}/books?instId={q_sym}&sz=5")
     items = data.get("data") or []
     if not items:
         return []
@@ -88,7 +90,8 @@ def fetch_okx_recent_trades(
     lot_scale: int = 10000,
 ) -> list[tuple[str, TapeEvent]]:
     """Fetch recent executed trades with exchange millisecond timestamps."""
-    data = _http_get_json(f"{OKX_BASE}/trades?instId={symbol}&limit={limit}")
+    q_sym = urllib.parse.quote(str(symbol), safe="")
+    data = _http_get_json(f"{OKX_BASE}/trades?instId={q_sym}&limit={int(limit)}")
     items = data.get("data") or []
     out: list[tuple[str, TapeEvent]] = []
     for t in items:
@@ -299,7 +302,18 @@ def record_okx_ws_session(
         hdr_bytes = bytes(resp[:sep_idx])
         carryover = bytes(resp[sep_idx + 4 :])
         hdr_text = hdr_bytes.decode("iso-8859-1")
-        if "101 Switching Protocols" not in hdr_text or expected_accept not in hdr_text:
+        hdr_lines = hdr_text.split("\r\n")
+        status_parts = hdr_lines[0].split(" ", 2) if hdr_lines else []
+        if len(status_parts) < 2 or not status_parts[0].upper().startswith("HTTP/1.1") or status_parts[1] != "101":
+            raise RuntimeError(f"WebSocket handshake did not return HTTP/1.1 101: {hdr_lines[0] if hdr_lines else ''!r}")
+        accept_ok = False
+        for line in hdr_lines[1:]:
+            if ":" in line:
+                k, v = line.split(":", 1)
+                if k.strip().lower() == "sec-websocket-accept" and v.strip() == expected_accept:
+                    accept_ok = True
+                    break
+        if not accept_ok:
             raise RuntimeError("WebSocket handshake failed Sec-WebSocket-Accept verification")
 
         client = _BufferedWsClient(sock, initial_buf=carryover)

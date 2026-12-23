@@ -182,8 +182,10 @@ APEX_EXPORT uint32_t lob_pop_fills(void* handle, uint32_t max_fills, CFillEvent*
     if (!handle || !out_buf || max_fills == 0) return 0;
     try {
         auto* book = static_cast<apex_lob::OrderBook*>(handle);
-        std::vector<apex_lob::FillEvent> tmp(max_fills);
-        const size_t count = book->pop_fills_into(max_fills, tmp.data());
+        const size_t cap = std::min<size_t>(max_fills, book->recent_fills().size());
+        if (cap == 0) return 0;
+        std::vector<apex_lob::FillEvent> tmp(cap);
+        const size_t count = book->pop_fills_into(cap, tmp.data());
         for (size_t i = 0; i < count; ++i) {
             out_buf[i].seq_no = tmp[i].seq_no;
             out_buf[i].maker_order_id = tmp[i].maker_order_id;

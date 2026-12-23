@@ -388,7 +388,7 @@
       <div class="card-head">
         <div>
           <h3>Real Exchange L2 Tick Replay &amp; Latency-Race Decay (Live OKX BTC-USDT)</h3>
-          <p class="muted small" style="margin:4px 0 0;">Discrete-event C++20 replay across <strong>1,273 live OKX <code>bbo-tbt</code> quotes &amp; millisecond trades</strong> with separate MD/OE delays, FIFO queue-ahead conservation, and zero-order-hold 5s markout.</p>
+          <p class="muted small" style="margin:4px 0 0;">Discrete-event C++20 replay across <strong>1,273 live OKX <code>bbo-tbt</code> quotes &amp; millisecond trades</strong> using <strong>Avellaneda-Stoikov passive quoting (<code>gamma = 0.004</code>, <code>half_spread = 3 ticks</code>)</strong> with separate MD/OE delays, FIFO queue-ahead conservation, and zero-order-hold 5s markout.</p>
         </div>
         <span class="pill">RFC 6455 WS Recorder + C++20 Event Heap</span>
       </div>
@@ -399,9 +399,9 @@
         <div>
           <div class="state-grid">
             <div class="kv"><span>Latency Tier (RTT)</span><strong id="lat-tier">--</strong></div>
-            <div class="kv"><span>Executed Fills</span><strong id="lat-fills">--</strong></div>
-            <div class="kv"><span>Cancel-Too-Late Races</span><strong id="lat-late">--</strong></div>
+            <div class="kv"><span>Fills / PO Rejects</span><strong id="lat-fills">--</strong></div>
             <div class="kv"><span>5s Adverse Markout</span><strong id="lat-mo">--</strong></div>
+            <div class="kv"><span>45s MtM PnL ($)</span><strong id="lat-pnl">--</strong></div>
           </div>
           <div id="lat-note" class="note-box"></div>
         </div>
@@ -515,13 +515,14 @@
 
         // Row 2: Avellaneda-Stoikov
         const abX = toX(asBid * 100), aaX = toX(asAsk * 100), rX = toX(rTicks);
+        const clampLblX = (x) => Math.max(56, Math.min(404, x));
         add("text", { x: 40, y: 138, fill: cAs, "font-size": 12, "font-weight": 700 }, "Avellaneda-Stoikov (Inventory-Skewed)");
         add("line", { x1: abX, y1: 162, x2: aaX, y2: 162, stroke: cAs, "stroke-width": 4, "stroke-linecap": "round" });
         add("circle", { cx: abX, cy: 162, r: 6, fill: "#22c55e" });
         add("circle", { cx: aaX, cy: 162, r: 6, fill: "#ef4444" });
         add("rect", { x: rX - 3, y: 155, width: 6, height: 14, fill: cAs, rx: 2 });
-        add("text", { x: abX - 8, y: 184, fill: cInk, "font-size": 10.5, "text-anchor": "end", "font-family": "monospace" }, `B ${asBid.toFixed(2)}`);
-        add("text", { x: aaX + 8, y: 184, fill: cInk, "font-size": 10.5, "text-anchor": "start", "font-family": "monospace" }, `A ${asAsk.toFixed(2)}`);
+        add("text", { x: clampLblX(abX - 8), y: 184, fill: cInk, "font-size": 10.5, "text-anchor": "end", "font-family": "monospace" }, `B ${asBid.toFixed(2)}`);
+        add("text", { x: clampLblX(aaX + 8), y: 184, fill: cInk, "font-size": 10.5, "text-anchor": "start", "font-family": "monospace" }, `A ${asAsk.toFixed(2)}`);
       }
 
       ["sl-q", "sl-g", "sl-s", "sl-t"].forEach((id) => $(id).addEventListener("input", drawAS));
@@ -535,7 +536,7 @@
         "unlink_from_level(bid_levels_[slot], idx, node.qty);",
         "if (bid_levels_[slot].order_count == 0) {",
         "    clear_bit(bid_bits_, slot);",
-        "    if (slot == best_bid_slot_) best_bid_slot_ = find_prev_bid(slot - 1);",
+        "    if (slot == best_bid_slot_) best_bid_slot_ = (slot > 0) ? find_prev_bid(slot - 1) : kNullSlot;",
         "}",
         "order_index_.erase(order_id); release_node(idx);"
       ];
@@ -605,14 +606,14 @@
       $("btn-next").addEventListener("click", () => { if (curStep < steps.length - 1) { curStep++; renderStepper(); } });
       $("btn-reset").addEventListener("click", () => { curStep = 0; renderStepper(); });
 
-      // Real OKX BTC-USDT Latency-Race Decay Explorer
+      // Real OKX BTC-USDT Latency-Race Decay Explorer (Avellaneda-Stoikov passive quoting: gamma = 0.004, half_spread = 3 ticks)
       const latRows = [
-        { label: "0us RTT", tier: "Ideal Zero-Latency (0us)", fills: 59, late: 0, mo: -0.62, note: "Zero cancel-race losses (0/59). Even at 0us, unskewed BBO quoting on tight BTC spreads faces -0.62 bps Glosten-Milgrom adverse selection." },
-        { label: "1ms RTT", tier: "Cross-Connect (500us 1-way)", fills: 59, late: 1, mo: -0.62, note: "Colocation cross-connect experiences just 1 cancel-too-late race across 59 fills while preserving near-zero latency fill quality." },
-        { label: "10ms RTT", tier: "Regional Fiber (5ms 1-way)", fills: 51, late: 9, mo: -0.52, note: "At 10ms RTT, cancel-too-late races spike to 9 (17.6% of fills) as fast aggressive sweeps beat in-flight cancel messages." },
-        { label: "50ms RTT", tier: "Cloud VM (25ms 1-way)", fills: 40, late: 6, mo: -0.54, note: "Higher round-trip delay reduces passive fill participation (59 -> 40) while 15% of remaining fills lose cancel races." },
-        { label: "200ms RTT", tier: "Cross-Region Cloud (100ms)", fills: 30, late: 4, mo: -0.62, note: "Half of passive fill opportunities vanish as delayed quotes arrive behind fast-moving top-of-book ticks." },
-        { label: "500ms RTT", tier: "Retail API (250ms 1-way)", fills: 19, late: 6, mo: -1.04, note: "Severe latency tax: 31.6% of all fills (6/19) lose cancel races and 5-second adverse-selection markout worsens 1.68x (-0.62 -> -1.04 bps)!" }
+        { label: "0us RTT", tier: "Ideal Zero-Latency (0us)", fills: 56, poRej: 0, late: 47, mo: -0.62, pnl: -2.49, note: "Zero PostOnly rejects (0). Even at 0us, Avellaneda-Stoikov passive quoting (gamma=0.004, half_spread=3 ticks) on tight BTC spreads faces -0.62 bps Glosten-Milgrom adverse selection and -$2.49 MtM PnL over this 44.8s tape." },
+        { label: "1ms RTT", tier: "Cross-Connect (500us 1-way)", fills: 56, poRej: 0, late: 48, mo: -0.62, pnl: -2.52, note: "Colocation cross-connect matches 0us fill participation (56 fills, 0 PO rejects) with -0.62 bps 5s markout and -$2.52 MtM PnL." },
+        { label: "10ms RTT", tier: "Regional Fiber (5ms 1-way)", fills: 47, poRej: 18, late: 37, mo: -0.53, pnl: -0.72, note: "At 10ms RTT, stale PostOnly rejects jump from 0 to 18 and fills drop 56 -> 47 as fast sweeps outrun delayed quote updates." },
+        { label: "50ms RTT", tier: "Cloud VM (25ms 1-way)", fills: 44, poRej: 17, late: 35, mo: -0.54, pnl: -0.28, note: "50ms RTT incurs 17 PostOnly rejects and reduces passive fill participation (56 -> 44) with -0.54 bps 5s markout (-$0.28 MtM PnL)." },
+        { label: "200ms RTT", tier: "Cross-Region Cloud (100ms)", fills: 30, poRej: 20, late: 23, mo: -0.62, pnl: 0.44, note: "Nearly half of fill opportunities vanish (56 -> 30) with 20 PostOnly rejects; short-window MtM PnL (+$0.44) turns positive only from lower directional exposure." },
+        { label: "500ms RTT", tier: "Retail API (250ms 1-way)", fills: 22, poRej: 16, late: 16, mo: -0.77, pnl: 0.31, note: "Severe latency tax: fill count drops 61% (56 -> 22), 16 PostOnly rejects occur, and 5-second adverse-selection markout worsens 1.24x (-0.62 -> -0.77 bps; MtM PnL +$0.31 on reduced exposure)." }
       ];
       let selLat = 5;
 
@@ -630,9 +631,9 @@
 
         const r = latRows[selLat];
         $("lat-tier").textContent = r.tier;
-        $("lat-fills").textContent = String(r.fills);
-        $("lat-late").textContent = `${r.late} (${((100 * r.late) / Math.max(1, r.fills)).toFixed(1)}% of fills)`;
+        $("lat-fills").textContent = `${r.fills} fills / ${r.poRej} PO rej`;
         $("lat-mo").textContent = `${r.mo.toFixed(2)} bps`;
+        $("lat-pnl").textContent = `${r.pnl >= 0 ? "+" : "-"}$${Math.abs(r.pnl).toFixed(2)}`;
         $("lat-note").textContent = r.note;
 
         const isDark = document.documentElement.getAttribute("data-theme") !== "light";
@@ -655,7 +656,7 @@
 
         add("text", { x: 16, y: 18, fill: cInk, "font-size": 11.5, "font-weight": 700 }, "5s Adverse Markout (bps, deeper = worse) by RTT");
         const baseY = 34;
-        const maxAbs = 1.2;
+        const maxAbs = 0.9;
         const barH = 22;
         const gap = 8;
         latRows.forEach((row, idx) => {

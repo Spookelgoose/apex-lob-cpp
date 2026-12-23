@@ -371,12 +371,27 @@ public:
                         exch_ask_px = ev.ask_px;
                         exch_ask_qty = ev.ask_qty;
                     }
+                    record_mid(ev.ts_us);
+                    // Push StratBBO BEFORE execute_passive_fill so at 0us latency StratBBO arrives
+                    // ahead of StratFillAck and the strategy re-quotes against the updated BBO.
+                    pq.push(SimEvent{
+                        ev.ts_us + cfg_.md_latency_us,
+                        seq++,
+                        SimEvtType::StratBBO,
+                        Side::Buy,
+                        exch_bid_px,
+                        exch_bid_qty,
+                        exch_ask_px,
+                        exch_ask_qty,
+                        0,
+                    });
                     // True matching-engine crossing & FIFO queue invariants:
                     // - Resting Bid swept ONLY if Best Ask <= our Bid price.
                     // - If Best Bid dropped strictly below our Bid (rival cancels), zero real depth remains ahead of us!
                     // - If our Bid was placed behind BBO and Best Bid now retreats to our price, inherit real top depth (no queue-jumping!).
                     if (exch_bid.active) {
                         if (exch_ask_px > 0 && exch_ask_px <= exch_bid.price_ticks) {
+                            exch_bid.behind_bbo = false;
                             execute_passive_fill(exch_bid, exch_bid.remaining_lots, ev.ts_us, /*price_through=*/true);
                         } else if (exch_bid_px > 0 && exch_bid_px < exch_bid.price_ticks) {
                             exch_bid.queue_ahead_lots = 0;
@@ -392,6 +407,7 @@ public:
                     }
                     if (exch_ask.active) {
                         if (exch_bid_px > 0 && exch_bid_px >= exch_ask.price_ticks) {
+                            exch_ask.behind_bbo = false;
                             execute_passive_fill(exch_ask, exch_ask.remaining_lots, ev.ts_us, /*price_through=*/true);
                         } else if (exch_ask_px > exch_ask.price_ticks) {
                             exch_ask.queue_ahead_lots = 0;
@@ -405,18 +421,6 @@ public:
                             }
                         }
                     }
-                    record_mid(ev.ts_us);
-                    pq.push(SimEvent{
-                        ev.ts_us + cfg_.md_latency_us,
-                        seq++,
-                        SimEvtType::StratBBO,
-                        Side::Buy,
-                        exch_bid_px,
-                        exch_bid_qty,
-                        exch_ask_px,
-                        exch_ask_qty,
-                        0,
-                    });
                     break;
                 }
 
@@ -426,8 +430,9 @@ public:
                     if (trade_qty <= 0) break;
                     if (ev.side == Side::Sell && exch_bid.active) {
                         if (trade_px < exch_bid.price_ticks) {
+                            exch_bid.behind_bbo = false;
                             execute_passive_fill(exch_bid, exch_bid.remaining_lots, ev.ts_us, /*price_through=*/true);
-                        } else if (trade_px == exch_bid.price_ticks) {
+                        } else if (trade_px == exch_bid.price_ticks && !exch_bid.behind_bbo) {
                             if (trade_qty <= exch_bid.queue_ahead_lots) {
                                 exch_bid.queue_ahead_lots -= trade_qty;
                             } else {
@@ -438,8 +443,9 @@ public:
                         }
                     } else if (ev.side == Side::Buy && exch_ask.active) {
                         if (trade_px > exch_ask.price_ticks) {
+                            exch_ask.behind_bbo = false;
                             execute_passive_fill(exch_ask, exch_ask.remaining_lots, ev.ts_us, /*price_through=*/true);
-                        } else if (trade_px == exch_ask.price_ticks) {
+                        } else if (trade_px == exch_ask.price_ticks && !exch_ask.behind_bbo) {
                             if (trade_qty <= exch_ask.queue_ahead_lots) {
                                 exch_ask.queue_ahead_lots -= trade_qty;
                             } else {

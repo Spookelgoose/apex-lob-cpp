@@ -47,16 +47,32 @@ static void seed_book(BookT& book, int64_t init_mid) {
 
 template <typename BookT>
 static BenchSummary run_bench(const std::string& label, BookT& book, const std::vector<BenchOp>& ops, int64_t init_mid) {
+    volatile uint64_t sink = 0;
+
+    // Warmup pass: populate instruction/data caches and branch predictors
+    seed_book(book, init_mid);
+    const size_t warmup_n = std::min<size_t>(ops.size(), 50000);
+    for (size_t i = 0; i < warmup_n; ++i) {
+        const auto& op = ops[i];
+        if (op.kind == 0) {
+            sink += static_cast<uint64_t>(book.submit(op.order_id, op.side, OrderType::Limit, op.price_ticks, op.qty).filled_qty);
+        } else if (op.kind == 1) {
+            sink += book.cancel(op.order_id) ? 1ULL : 0ULL;
+        } else {
+            sink += static_cast<uint64_t>(book.submit(op.order_id, op.side, OrderType::IOC, op.price_ticks, op.qty).filled_qty);
+        }
+    }
+
     // Pass 1: Pure throughput (no per-op clock calls polluting the hot loop)
     seed_book(book, init_mid);
     const auto t_pure_start = std::chrono::steady_clock::now();
     for (const auto& op : ops) {
         if (op.kind == 0) {
-            book.submit(op.order_id, op.side, OrderType::Limit, op.price_ticks, op.qty);
+            sink += static_cast<uint64_t>(book.submit(op.order_id, op.side, OrderType::Limit, op.price_ticks, op.qty).filled_qty);
         } else if (op.kind == 1) {
-            book.cancel(op.order_id);
+            sink += book.cancel(op.order_id) ? 1ULL : 0ULL;
         } else {
-            book.submit(op.order_id, op.side, OrderType::IOC, op.price_ticks, op.qty);
+            sink += static_cast<uint64_t>(book.submit(op.order_id, op.side, OrderType::IOC, op.price_ticks, op.qty).filled_qty);
         }
     }
     const auto t_pure_end = std::chrono::steady_clock::now();
@@ -73,15 +89,16 @@ static BenchSummary run_bench(const std::string& label, BookT& book, const std::
     for (const auto& op : ops) {
         const auto t0 = std::chrono::steady_clock::now();
         if (op.kind == 0) {
-            book.submit(op.order_id, op.side, OrderType::Limit, op.price_ticks, op.qty);
+            sink += static_cast<uint64_t>(book.submit(op.order_id, op.side, OrderType::Limit, op.price_ticks, op.qty).filled_qty);
         } else if (op.kind == 1) {
-            book.cancel(op.order_id);
+            sink += book.cancel(op.order_id) ? 1ULL : 0ULL;
         } else {
-            book.submit(op.order_id, op.side, OrderType::IOC, op.price_ticks, op.qty);
+            sink += static_cast<uint64_t>(book.submit(op.order_id, op.side, OrderType::IOC, op.price_ticks, op.qty).filled_qty);
         }
         const auto t1 = std::chrono::steady_clock::now();
         latencies_ns.push_back(std::chrono::duration_cast<std::chrono::nanoseconds>(t1 - t0).count());
     }
+    (void)sink;
 
     std::sort(latencies_ns.begin(), latencies_ns.end());
     auto pct = [&](double p) -> int64_t {

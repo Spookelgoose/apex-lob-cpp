@@ -288,6 +288,93 @@ static void test_latency_queue_and_cancel_race_mechanics() {
         auto r = LatencyReplayEngine(cfg).run(tape);
         assert(r.total_fills == 0);
     }
+
+    // 5. Audit Regression C1: Behind-BBO quote MUST NOT get a 0-queue-ahead fill on an exact-price trade
+    //    before ExchBBO retreats to that level; strict price-through DOES fill it.
+    {
+        std::vector<TapeEvent> tape_exact = {
+            {1000, TapeKind::Quote, Side::Buy,  10000, 50},
+            {1000, TapeKind::Quote, Side::Sell, 10004, 50},
+            {2000, TapeKind::Trade, Side::Sell, 9999,  50},  // exact price of behind-BBO bid -> NO queue-jump fill!
+        };
+        LatencySimConfig cfg{};
+        cfg.md_latency_us = 0;
+        cfg.oe_latency_us = 0;
+        cfg.quote_qty_lots = 100;
+        cfg.half_spread_ticks = 3.0;
+        auto r_exact = LatencyReplayEngine(cfg).run(tape_exact);
+        assert(r_exact.total_fills == 0);
+
+        std::vector<TapeEvent> tape_through = {
+            {1000, TapeKind::Quote, Side::Buy,  10000, 50},
+            {1000, TapeKind::Quote, Side::Sell, 10004, 50},
+            {2000, TapeKind::Trade, Side::Sell, 9998,  10},  // strict price-through (< 9999) -> fills!
+        };
+        auto r_through = LatencyReplayEngine(cfg).run(tape_through);
+        assert(r_through.total_fills == 1);
+        assert(r_through.filled_lots == 100);
+        assert(r_through.cancel_race_pickoffs == 1);
+    }
+
+    // 6. Audit Regression C2: At 0us latency, ExchBBO pushes StratBBO BEFORE StratFillAck on price-through sweeps,
+    //    so the re-quoted PostOnly order sees the updated BBO -> ZERO spurious PostOnly rejects!
+    {
+        std::vector<TapeEvent> tape = {
+            {1000, TapeKind::Quote, Side::Buy,  10000, 50},
+            {1000, TapeKind::Quote, Side::Sell, 10002, 50},
+            {2000, TapeKind::Quote, Side::Buy,  9995,  50},
+            {2000, TapeKind::Quote, Side::Sell, 9997,  50},  // sweeps resting bid @ 10000 (ask 9997 <= 10000)
+            {3000, TapeKind::Quote, Side::Buy,  10010, 50},
+            {3000, TapeKind::Quote, Side::Sell, 10012, 50},  // sweeps resting ask @ 9998/9997
+        };
+        LatencySimConfig cfg{};
+        cfg.md_latency_us = 0;
+        cfg.oe_latency_us = 0;
+        cfg.quote_qty_lots = 100;
+        cfg.half_spread_ticks = 1.0;
+        auto r = LatencyReplayEngine(cfg).run(tape);
+        assert(r.total_fills >= 2);
+        assert(r.post_only_rejects == 0);
+    }
+}
+
+static void test_flat_book_and_id_index_guards() {
+    // Audit Regression H4: FlatIdIndex guards sentinel key == 0 on find/insert/erase
+    FlatIdIndex idx(16);
+    assert(idx.find(0) == kNullIdx);
+    assert(!idx.erase(0));
+    bool threw_zero = false;
+    try {
+        idx.insert(0, 42);
+    } catch (const std::invalid_argument&) {
+        threw_zero = true;
+    }
+    assert(threw_zero);
+    idx.insert(123, 7);
+    assert(idx.find(123) == 7);
+    assert(idx.find(0) == kNullIdx);
+    assert(idx.erase(123));
+    assert(idx.find(123) == kNullIdx);
+
+    // Audit Regression H5: FlatOrderBook constructor validates min_price_ticks >= 1 && max >= min,
+    // and in_range() handles extreme int64_t ticks without signed overflow UB.
+    for (auto [lo, hi] : std::vector<std::pair<int64_t, int64_t>>{{0, 100}, {-10, 100}, {500, 100}}) {
+        bool threw = false;
+        try {
+            FlatOrderBook bad(lo, hi, 16);
+            (void)bad;
+        } catch (const std::invalid_argument&) {
+            threw = true;
+        }
+        assert(threw);
+    }
+
+    FlatOrderBook fb(100, 200, 32);
+    assert(fb.submit(1, Side::Buy, OrderType::Limit, std::numeric_limits<int64_t>::max(), 10).status == OrderStatus::Rejected);
+    assert(fb.submit(2, Side::Buy, OrderType::Limit, std::numeric_limits<int64_t>::min(), 10).status == OrderStatus::Rejected);
+    assert(fb.submit(3, Side::Buy, OrderType::Limit, 150, 10).status == OrderStatus::Accepted);
+    assert(fb.modify(3, std::numeric_limits<int64_t>::max(), 10).status == OrderStatus::Rejected);
+    assert(fb.best_bid() == 150);
 }
 
 int main() {
@@ -297,6 +384,7 @@ int main() {
     test_pool_growth_and_duplicate_id_guard();
     test_differential_fuzz_map_vs_flat_book();
     test_latency_queue_and_cancel_race_mechanics();
-    std::cout << "[PASS] All 6 C++20 Limit Order Book & Latency-Race suites passed (incl. 10k fuzz + queue/race tests)!\n";
+    test_flat_book_and_id_index_guards();
+    std::cout << "[PASS] All 7 C++20 Limit Order Book & Latency-Race suites passed (incl. 10k fuzz + queue/race + H4/H5 guards)!\n";
     return 0;
 }

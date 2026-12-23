@@ -7,7 +7,9 @@ import threading
 import unittest
 import urllib.error
 import urllib.request
+from unittest.mock import patch
 
+from apex_lob import recorder
 from apex_lob.engine import CppOrderBook, OrderStatus, OrderType, Side
 from apex_lob.strategies import SimParams, run_execution_impact_benchmark, run_market_making_comparison
 from apex_lob.web_server import ApexDemoServer
@@ -70,6 +72,34 @@ class TestCppBridgeAndStrategies(unittest.TestCase):
         # Audit regression: negative pool_capacity rejected in Python before C++
         with self.assertRaises(ValueError):
             CppOrderBook(pool_capacity=-1)
+
+        # Audit regression H6: strict enum & batch limit validation + empty pop_fills zero-alloc fast path
+        with CppOrderBook(pool_capacity=256) as b2:
+            self.assertEqual(b2.pop_fills(16384), [])
+            for bad_side in (-1, 2, True):
+                with self.assertRaises(ValueError):
+                    b2.submit(1, bad_side, OrderType.LIMIT, 10000, 10)  # type: ignore[arg-type]
+            for bad_type in (-1, 5, False):
+                with self.assertRaises(ValueError):
+                    b2.submit(1, Side.BUY, bad_type, 10000, 10)  # type: ignore[arg-type]
+            for bad_lim in (0, -5, 16385, True):
+                with self.assertRaises(ValueError):
+                    b2.get_depth(bad_lim)  # type: ignore[arg-type]
+                with self.assertRaises(ValueError):
+                    b2.pop_fills(bad_lim)  # type: ignore[arg-type]
+
+    def test_recorder_url_quotes_symbol(self) -> None:
+        seen_urls: list[str] = []
+
+        def fake_get(url: str, timeout: float = 8.0) -> dict[str, object]:
+            seen_urls.append(url)
+            return {"data": []}
+
+        with patch.object(recorder, "_http_get_json", side_effect=fake_get):
+            recorder.fetch_okx_l2_top("BTC-USDT&evil=1")
+            recorder.fetch_okx_recent_trades("ETH/USDT?x=2", limit=10)
+        self.assertIn("instId=BTC-USDT%26evil%3D1&sz=5", seen_urls[0])
+        self.assertIn("instId=ETH%2FUSDT%3Fx%3D2&limit=10", seen_urls[1])
 
     def test_avellaneda_stoikov_controls_inventory_and_twap_reduces_slippage(self) -> None:
         p = SimParams(steps=400, seed=42, gamma=0.12, sigma_ticks=1.8, toxic_prob=0.15)
